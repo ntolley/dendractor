@@ -6,6 +6,7 @@ from nflows.transforms.autoregressive import MaskedAffineAutoregressiveTransform
 from nflows.transforms.permutations import ReversePermutation
 import torch
 from sbi import utils as sbi_utils
+from tqdm import tqdm
 
 class PriorFiltered():
     """Class for creating a prior distribution from
@@ -35,8 +36,23 @@ class PriorFiltered():
         transform = CompositeTransform(transforms)
         return Flow(transform, base_dist)
 
+    def fit(self, theta_train, num_iter=5000, lr=1e-3):
+        """Train the flow on accepted theta, then switch to eval mode for sampling."""
+        theta_train = torch.as_tensor(theta_train, dtype=torch.float32)
+        optimizer = torch.optim.Adam(self.flow.parameters(), lr=lr)
+        self.flow.train()
+        for _ in tqdm(range(num_iter)):
+            optimizer.zero_grad()
+            loss = -self.flow.log_prob(inputs=theta_train).mean()
+            loss.backward()
+            optimizer.step()
+        self.flow.eval()
+        self.acc_rate = 0.0  # invalidate cached acceptance rate
+
+    @torch.no_grad()
     def sample(self, sample_shape, return_acc_rate=False):
-        base_prior = UniformPrior(self.parameters)        
+        self.flow.eval()  # BatchNorm uses running stats; no stat updates
+        base_prior = UniformPrior(self.parameters)
         nsamples = sample_shape[0]
         nsamples_keep = 0
         samples_keep = torch.tensor([])
@@ -61,11 +77,13 @@ class PriorFiltered():
         else:
             return samples     
 
+    @torch.no_grad()
     def log_prob(self, theta):
+        self.flow.eval()
         if self.acc_rate == 0.0:
-            # get the acceptance rate right away
-            _, acc_rate = self.sample((10_000,), return_acc_rate=True)            
-        return self.flow.log_prob(theta).detach() - torch.log(acc_rate)
+            # compute acceptance rate once and cache it
+            _, self.acc_rate = self.sample((10_000,), return_acc_rate=True)
+        return self.flow.log_prob(theta) - torch.log(self.acc_rate)
     
 class Flow_base(Flow):
     def __init__(self, batch_theta, batch_x, embedding_net, n_layers=5,

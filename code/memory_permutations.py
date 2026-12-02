@@ -303,15 +303,7 @@ if __name__ == "__main__":
 
         else:
             proposal = PriorFiltered(parameters=list(prior_dict.keys()))
-            optimizer = optim.Adam(proposal.flow.parameters())
-
-            # Train flow
-            num_iter = 5000
-            for i in tqdm(range(num_iter)):
-                optimizer.zero_grad()
-                loss = -proposal.flow.log_prob(inputs=theta_train).mean()
-                loss.backward()
-                optimizer.step()
+            proposal.fit(theta_train, num_iter=num_iter)
         state_dict = proposal.flow.state_dict()
         joblib.dump(state_dict, f'{data_path}/prior_filtered_flow_{flow_idx}.pkl')
 
